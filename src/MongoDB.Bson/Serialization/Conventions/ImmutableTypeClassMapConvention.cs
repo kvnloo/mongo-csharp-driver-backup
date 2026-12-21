@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
@@ -41,7 +42,9 @@ public class ImmutableTypeClassMapConvention : ConventionBase, IClassMapConventi
             return; // a type that has any writable properties is not immutable
         }
 
+        var propertiesByName = properties.ToLookup(p => p.Name, StringComparer.OrdinalIgnoreCase);
         var anyConstructorsWereFound = false;
+        var candidates = new List<ConstructorInfo>();
         var constructors = GetUsableConstructors(typeInfo);
         foreach (var ctor in constructors)
         {
@@ -50,24 +53,14 @@ public class ImmutableTypeClassMapConvention : ConventionBase, IClassMapConventi
                 continue; // do not consider private constructors
             }
 
-            var parameters = ctor.GetParameters();
-
-            var matches = parameters
-                .GroupJoin(properties,
-                    parameter => parameter.Name,
-                    property => property.Name,
-                    (parameter, props) => new { Parameter = parameter, Properties = props },
-                    StringComparer.OrdinalIgnoreCase);
-
-            if (matches.Any(m => m.Properties.Count() != 1))
+            if (ctor.GetParameters().Any(p => propertiesByName[p.Name].Count() != 1))
             {
                 continue;
             }
 
             if (ctor.IsPublic && !typeInfo.IsAbstract)
             {
-                // we need to save constructorInfo only for public constructors in non abstract classes
-                classMap.MapConstructor(ctor);
+                candidates.Add(ctor);
             }
 
             anyConstructorsWereFound = true;
@@ -75,6 +68,21 @@ public class ImmutableTypeClassMapConvention : ConventionBase, IClassMapConventi
 
         if (anyConstructorsWereFound)
         {
+            if (candidates.Count > 1)
+            {
+                // Keep the original mapping error if none of the overloads can be bound.
+                var compatibleConstructors = candidates.Where(CanBindConstructor).ToList();
+                if (compatibleConstructors.Count > 0)
+                {
+                    candidates = compatibleConstructors;
+                }
+            }
+
+            foreach (var ctor in candidates)
+            {
+                classMap.MapConstructor(ctor);
+            }
+
             // if any constructors were found by this convention
             // then map all the properties from the ClassType inheritance level also
             foreach (var property in properties)
@@ -96,6 +104,14 @@ public class ImmutableTypeClassMapConvention : ConventionBase, IClassMapConventi
                 }
             }
         }
+    }
+
+    private static bool CanBindConstructor(ConstructorInfo constructor)
+    {
+        // Creator attributes can supply their own arguments after this convention runs.
+        return
+            constructor.GetParameters().All(p => NamedParameterCreatorMapConvention.FindMatchingArgument(constructor.DeclaringType, p) != null) ||
+            constructor.CustomAttributes.Any(a => typeof(IBsonCreatorMapAttribute).IsAssignableFrom(a.AttributeType));
     }
 
     private bool CanWrite(PropertyInfo propertyInfo)

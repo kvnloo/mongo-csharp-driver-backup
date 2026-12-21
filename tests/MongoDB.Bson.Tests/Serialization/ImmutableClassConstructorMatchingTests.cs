@@ -65,6 +65,39 @@ public class ImmutableClassConstructorMatchingTests
     }
 
     [Fact]
+    public void Serialization_should_ignore_an_overload_with_a_mismatched_parameter_type()
+    {
+        var value = new ClassWithOverloadedConstructors(1.5);
+
+        var document = value.ToBsonDocument();
+        var result = BsonSerializer.Deserialize<ClassWithOverloadedConstructors>(document);
+
+        document.Should().Be(new BsonDocument("X", 1.5));
+        result.X.Should().Be(1.5);
+    }
+
+    [Fact]
+    public void Serialization_should_throw_when_no_overload_has_matching_parameter_types()
+    {
+        var value = new ClassWithMismatchedConstructors(1);
+
+        var exception = Record.Exception(() => value.ToBsonDocument());
+
+        exception.Should().BeOfType<BsonSerializationException>();
+    }
+
+    [Fact]
+    public void Serialization_should_keep_an_explicitly_mapped_overload_with_a_different_parameter_type()
+    {
+        var value = new ClassWithAttributedConstructor(1, "two");
+
+        var result = BsonSerializer.Deserialize<ClassWithAttributedConstructor>(value.ToBson());
+
+        result.X.Should().Be(1);
+        result.Y.Should().Be("two");
+    }
+
+    [Fact]
     public void Serialization_with_mismatching_type_between_constructor_argument_and_base_property()
     {
         var testCase = new DerivedWithMismatchedXTypeComparingWithBase(1, 2);
@@ -91,6 +124,33 @@ public class ImmutableClassConstructorMatchingTests
     private int GetPropertyValue(object value, string propertyName)
     {
         return (int)Reflector.GetPropertyValue(value, propertyName, BindingFlags.Public | BindingFlags.Instance);
+    }
+
+    public class ClassWithOverloadedConstructors
+    {
+        public ClassWithOverloadedConstructors(double x) => X = x;
+        public ClassWithOverloadedConstructors(int x) => X = x;
+
+        public double X { get; }
+    }
+
+    public class ClassWithMismatchedConstructors
+    {
+        public ClassWithMismatchedConstructors(int x) => X = x;
+        public ClassWithMismatchedConstructors(float x) => X = x;
+
+        public double X { get; }
+    }
+
+    public class ClassWithAttributedConstructor
+    {
+        public ClassWithAttributedConstructor(int x) => X = x;
+
+        [BsonConstructor(nameof(X), nameof(Y))]
+        public ClassWithAttributedConstructor(int x, object y) : this(x) => Y = (string)y;
+
+        public int X { get; }
+        public string Y { get; }
     }
 
     public class BaseWithoutSetter
